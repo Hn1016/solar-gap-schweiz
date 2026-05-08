@@ -1,0 +1,13 @@
+[project]
+name = "solar-gap-schweiz"
+version = "0.1.0"
+description = "Geomarketing web app for municipality-level Swiss solar market gaps."
+requires-python = ">=3.9"
+dependencies = [
+  "pandas>=2.0",
+]
+
+[tool.ruff]
+line-length = 110
+target-version = "py39"
+
