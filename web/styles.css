@@ -189,7 +189,8 @@ button + button {
 .map-panel,
 .sonnen-panel,
 .ranking-panel,
-.recommendation-panel {
+.recommendation-panel,
+.visibility-panel {
   border: 1px solid var(--line);
   border-radius: 8px;
   background: var(--surface);
@@ -386,13 +387,15 @@ button + button {
   margin-top: 18px;
 }
 
-.recommendation-panel {
+.recommendation-panel,
+.visibility-panel {
   display: grid;
   gap: 16px;
   padding: 18px;
 }
 
-.recommendation-panel p {
+.recommendation-panel p,
+.visibility-panel p {
   color: var(--muted);
   line-height: 1.45;
 }
@@ -423,6 +426,37 @@ button + button {
   display: block;
   font-size: 17px;
   line-height: 1.25;
+}
+
+.visibility-panel {
+  border-left: 5px solid var(--red);
+}
+
+.visibility-panel h2::after {
+  content: "GeoAdmin live";
+  display: inline-block;
+  margin-left: 10px;
+  border-radius: 999px;
+  background: #fff1e6;
+  color: var(--red);
+  padding: 3px 8px;
+  font-size: 11px;
+  font-weight: 800;
+  vertical-align: middle;
+}
+
+#visibilityTable tr {
+  cursor: pointer;
+}
+
+#visibilityTable tr:hover td {
+  background: #fff7ed;
+}
+
+.source-note {
+  margin-bottom: 0;
+  color: var(--muted);
+  font-size: 12px;
 }
 
 #rankingTable tr {

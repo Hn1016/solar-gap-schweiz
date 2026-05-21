@@ -3,6 +3,8 @@ let demoData = null;
 
 const LAYER_SOLAR_ROOFS = "ch.bfe.solarenergie-eignung-daecher";
 const LAYER_POWER_PLANTS = "ch.bfe.elektrizitaetsproduktionsanlagen";
+const LAYER_PUBLIC_TRANSPORT_STOPS = "ch.bav.haltestellen-oev";
+const LAYER_ROADS = "ch.swisstopo.swisstlm3d-strassen";
 
 const state = {
   municipality: "all",
@@ -21,6 +23,9 @@ const roofLayer = L.layerGroup().addTo(map);
 const aspectLayer = L.layerGroup().addTo(map);
 const labelLayer = L.layerGroup().addTo(map);
 const apiLayer = L.layerGroup().addTo(map);
+const heatmapLayer = L.layerGroup().addTo(map);
+const transportLayer = L.layerGroup().addTo(map);
+const hotspotLayer = L.layerGroup().addTo(map);
 
 const municipalitySelect = document.querySelector("#municipalityFilter");
 const scoreFilter = document.querySelector("#scoreFilter");
@@ -89,6 +94,85 @@ function numeric(value) {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
+function distanceMeters(lat1, lon1, lat2, lon2) {
+  const earthRadius = 6371000;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLon / 2) ** 2;
+  return 2 * earthRadius * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+}
+
+function toLocalMeters(lat, lon, refLat) {
+  return {
+    x: lon * 111320 * Math.cos((refLat * Math.PI) / 180),
+    y: lat * 110540,
+  };
+}
+
+function pointToSegmentDistanceMeters(lat, lon, start, end) {
+  const refLat = lat;
+  const point = toLocalMeters(lat, lon, refLat);
+  const a = toLocalMeters(start[1], start[0], refLat);
+  const b = toLocalMeters(end[1], end[0], refLat);
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  if (dx === 0 && dy === 0) return Math.hypot(point.x - a.x, point.y - a.y);
+  const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(point.x - (a.x + t * dx), point.y - (a.y + t * dy));
+}
+
+function lineCoordinateSequences(geometry) {
+  if (!geometry) return [];
+  if (geometry.type === "LineString") return [geometry.coordinates];
+  if (geometry.type === "MultiLineString") return geometry.coordinates;
+  return [];
+}
+
+function distanceToLineGeometryMeters(lat, lon, geometry) {
+  const sequences = lineCoordinateSequences(geometry);
+  let nearest = Infinity;
+  sequences.forEach((sequence) => {
+    for (let index = 1; index < sequence.length; index += 1) {
+      nearest = Math.min(nearest, pointToSegmentDistanceMeters(lat, lon, sequence[index - 1], sequence[index]));
+    }
+  });
+  return nearest;
+}
+
+function nearestPointDistanceMeters(lat, lon, features) {
+  return features.reduce((nearest, feature) => {
+    const [pointLat, pointLon] = geometryCenter(feature.geometry);
+    if (!pointLat || !pointLon) return nearest;
+    return Math.min(nearest, distanceMeters(lat, lon, pointLat, pointLon));
+  }, Infinity);
+}
+
+function nearestRoadDistanceMeters(lat, lon, roadFeatures) {
+  return roadFeatures.reduce((nearest, feature) => {
+    const distance = distanceToLineGeometryMeters(lat, lon, feature.geometry);
+    return Number.isFinite(distance) ? Math.min(nearest, distance) : nearest;
+  }, Infinity);
+}
+
+function proximityFactor(distance, maxDistance) {
+  if (!Number.isFinite(distance)) return 0;
+  return Math.max(0, 1 - distance / maxDistance);
+}
+
+function bringGroupToFront(group) {
+  group.eachLayer((layer) => {
+    if (typeof layer.bringToFront === "function") layer.bringToFront();
+  });
+}
+
+function bringGroupToBack(group) {
+  group.eachLayer((layer) => {
+    if (typeof layer.bringToBack === "function") layer.bringToBack();
+  });
+}
+
 function setApiStatus(message, isError = false) {
   apiStatus.textContent = message;
   apiStatus.classList.toggle("error", isError);
@@ -144,6 +228,9 @@ function featureToGeoJson(feature) {
 function featureCoordinates(geometry) {
   if (!geometry) return [];
   if (geometry.type === "Point") return [geometry.coordinates];
+  if (geometry.type === "MultiPoint") return geometry.coordinates;
+  if (geometry.type === "LineString") return geometry.coordinates;
+  if (geometry.type === "MultiLineString") return geometry.coordinates.flat();
   if (geometry.type === "Polygon") return geometry.coordinates.flat();
   if (geometry.type === "MultiPolygon") return geometry.coordinates.flat(2);
   return [];
@@ -210,11 +297,139 @@ function renderApiRoofCalculation(feature) {
   );
 }
 
-function renderApiFeatures(roofFeatures, plantFeatures) {
+function hasNearbyPlant(roofFeature, plantFeatures) {
+  const properties = roofFeature.properties || {};
+  const egid = properties.gwr_egid ? String(properties.gwr_egid) : "";
+  if (egid) {
+    const sameBuilding = plantFeatures.some((plant) => String((plant.properties || {}).egid || "") === egid);
+    if (sameBuilding) return true;
+  }
+  const [lat, lon] = geometryCenter(roofFeature.geometry);
+  return nearestPointDistanceMeters(lat, lon, plantFeatures) <= 35;
+}
+
+function visibilityCandidates(roofFeatures, plantFeatures, stopFeatures, roadFeatures) {
+  return roofFeatures
+    .map((feature) => ({ feature, roof: apiRoofFromFeature(feature) }))
+    .filter(({ feature, roof }) => numeric((feature.properties || {}).klasse) >= 4 && roof.potential_kwh > 0)
+    .filter(({ feature }) => !hasNearbyPlant(feature, plantFeatures))
+    .map(({ feature, roof }) => {
+      const stopDistance = nearestPointDistanceMeters(roof.lat, roof.lon, stopFeatures);
+      const roadDistance = nearestRoadDistanceMeters(roof.lat, roof.lon, roadFeatures);
+      const stopFactor = proximityFactor(stopDistance, 350);
+      const roadFactor = proximityFactor(roadDistance, 450);
+      const visibilityFactor = 0.55 * roadFactor + 0.45 * stopFactor;
+      return {
+        feature,
+        roof,
+        stopDistance,
+        roadDistance,
+        visibilityFactor,
+        score: (roof.potential_kwh / 1000) * Math.max(0.08, visibilityFactor),
+      };
+    })
+    .sort((a, b) => b.score - a.score);
+}
+
+function renderTransportFeatures(stopFeatures, roadFeatures) {
+  transportLayer.clearLayers();
+
+  L.geoJSON(roadFeatures, {
+    style: {
+      color: "#334155",
+      weight: 3,
+      opacity: 0.62,
+    },
+    onEachFeature: (feature, layer) => {
+      const properties = feature.properties || {};
+      layer.bindPopup(`<strong>Hauptverkehrsachse</strong><br>${properties.strassenname || "swissTLM3D-Strasse"}`);
+    },
+  }).addTo(transportLayer);
+
+  L.geoJSON(stopFeatures, {
+    pointToLayer: (feature, latlng) =>
+      L.circleMarker(latlng, {
+        radius: 5,
+        color: "#ffffff",
+        weight: 2,
+        fillColor: "#2563eb",
+        fillOpacity: 0.92,
+      }),
+    onEachFeature: (feature, layer) => {
+      const properties = feature.properties || {};
+      layer.bindPopup(`<strong>ÖV-Haltestelle</strong><br>${properties.bezeichnung_de || properties.haltestelle || "GeoAdmin Haltestelle"}`);
+    },
+  }).addTo(transportLayer);
+}
+
+function renderVisibilityHeatmap(candidates, stopFeatures, roadFeatures) {
+  heatmapLayer.clearLayers();
+  hotspotLayer.clearLayers();
+
+  const maxScore = Math.max(1, ...candidates.map((candidate) => candidate.score));
+  candidates.slice(0, 140).forEach((candidate) => {
+    const intensity = Math.max(0.12, candidate.score / maxScore);
+    L.circle([candidate.roof.lat, candidate.roof.lon], {
+      radius: 70 + intensity * 190,
+      stroke: false,
+      fillColor: intensity > 0.66 ? "#dc2626" : intensity > 0.34 ? "#f97316" : "#facc15",
+      fillOpacity: 0.16 + intensity * 0.24,
+      interactive: false,
+    }).addTo(heatmapLayer);
+  });
+
+  const topCandidates = candidates.slice(0, 7);
+  topCandidates.forEach((candidate, index) => {
+    L.circleMarker([candidate.roof.lat, candidate.roof.lon], {
+      radius: 7,
+      color: "#ffffff",
+      weight: 2,
+      fillColor: "#dc2626",
+      fillOpacity: 0.96,
+    })
+      .bindPopup(
+        `<strong>Werbe-Hotspot ${index + 1}</strong><br>
+         Gap: ${formatNumber(candidate.roof.potential_kwh, 0)} kWh/Jahr<br>
+         Sichtbarkeits-Score: ${formatNumber(candidate.score, 1)}<br>
+         Distanz Strasse: ${formatNumber(candidate.roadDistance, 0)} m<br>
+         Distanz Haltestelle: ${formatNumber(candidate.stopDistance, 0)} m`,
+      )
+      .addTo(hotspotLayer);
+  });
+
+  const totalGap = candidates.reduce((sum, candidate) => sum + candidate.roof.potential_kwh, 0);
+  document.querySelector("#visibilityIntro").textContent =
+    candidates.length > 0
+      ? `${candidates.length} ungenutzte sehr gute/hervorragende GeoAdmin-Dächer im Ausschnitt; Abgleich mit ${roadFeatures.length} Strassenachsen und ${stopFeatures.length} ÖV-Haltestellen.`
+      : "Im aktuellen API-Ausschnitt wurden keine geeigneten, ungenutzten Dachflächen für die Visibilitätsbewertung gefunden.";
+  document.querySelector("#visibilitySource").textContent =
+    `Daten: ${LAYER_SOLAR_ROOFS}, ${LAYER_POWER_PLANTS}, ${LAYER_ROADS}, ${LAYER_PUBLIC_TRANSPORT_STOPS}. Gesamt-Gap im Ausschnitt: ${formatNumber(totalGap, 0)} kWh/Jahr.`;
+  document.querySelector("#visibilityTable").innerHTML = topCandidates
+    .map(
+      (candidate, index) => `<tr data-lat="${candidate.roof.lat}" data-lon="${candidate.roof.lon}">
+        <td>${index + 1}</td>
+        <td>${formatNumber(candidate.score, 1)}</td>
+        <td>${formatNumber(candidate.roof.potential_kwh, 0)}</td>
+        <td>${formatNumber(candidate.roadDistance, 0)} m</td>
+        <td>${formatNumber(candidate.stopDistance, 0)} m</td>
+      </tr>`,
+    )
+    .join("");
+
+  document.querySelectorAll("#visibilityTable tr").forEach((row) => {
+    row.addEventListener("click", () => {
+      map.setView([Number(row.dataset.lat), Number(row.dataset.lon)], 18);
+    });
+  });
+}
+
+function renderApiFeatures(roofFeatures, plantFeatures, stopFeatures = [], roadFeatures = []) {
   apiLayer.clearLayers();
 
   const roofs = roofFeatures.map(featureToGeoJson).filter(Boolean);
   const plants = plantFeatures.map(featureToGeoJson).filter(Boolean);
+  const stops = stopFeatures.map(featureToGeoJson).filter(Boolean);
+  const roads = roadFeatures.map(featureToGeoJson).filter(Boolean);
 
   L.geoJSON(roofs, {
     style: (feature) => {
@@ -261,7 +476,13 @@ function renderApiFeatures(roofFeatures, plantFeatures) {
     },
   }).addTo(apiLayer);
 
-  apiLayer.bringToFront();
+  renderTransportFeatures(stops, roads);
+  renderVisibilityHeatmap(visibilityCandidates(roofs, plants, stops, roads), stops, roads);
+
+  bringGroupToBack(heatmapLayer);
+  bringGroupToFront(transportLayer);
+  bringGroupToFront(apiLayer);
+  bringGroupToFront(hotspotLayer);
 }
 
 async function loadGeoAdminData() {
@@ -272,10 +493,12 @@ async function loadGeoAdminData() {
     const payload = await fetchGeoAdmin(bounds, 160);
     const roofFeatures = payload.layers?.[LAYER_SOLAR_ROOFS] || [];
     const plantFeatures = payload.layers?.[LAYER_POWER_PLANTS] || [];
-    renderApiFeatures(roofFeatures, plantFeatures);
+    const stopFeatures = payload.layers?.[LAYER_PUBLIC_TRANSPORT_STOPS] || [];
+    const roadFeatures = payload.layers?.[LAYER_ROADS] || [];
+    renderApiFeatures(roofFeatures, plantFeatures, stopFeatures, roadFeatures);
     const summary = payload.summary || {};
     setApiStatus(
-      `GeoAdmin API via lokalem Proxy geladen: ${roofFeatures.length} Sonnendach-Dächer (${summary.high_roof_count || 0} sehr gut/hervorragend), ${plantFeatures.length} PV-Anlagen. Live-Ertrag im Ausschnitt: ${formatNumber(summary.high_stromertrag_kwh || 0, 0)} kWh/Jahr.`,
+      `GeoAdmin API via lokalem Proxy geladen: ${roofFeatures.length} Sonnendach-Dächer (${summary.high_roof_count || 0} sehr gut/hervorragend), ${plantFeatures.length} PV-Anlagen, ${roadFeatures.length} Strassenachsen, ${stopFeatures.length} ÖV-Haltestellen. Live-Ertrag im Ausschnitt: ${formatNumber(summary.high_stromertrag_kwh || 0, 0)} kWh/Jahr.`,
     );
   } catch (error) {
     setApiStatus("GeoAdmin API konnte über den lokalen Proxy nicht geladen werden. Läuft scripts/serve_app.py?", true);
@@ -286,6 +509,12 @@ async function loadGeoAdminData() {
 
 function resetDemoData() {
   apiLayer.clearLayers();
+  heatmapLayer.clearLayers();
+  transportLayer.clearLayers();
+  hotspotLayer.clearLayers();
+  document.querySelector("#visibilityIntro").textContent = "GeoAdmin-Daten laden, um Gap-Heatmap und Sichtbarkeitsabgleich zu berechnen.";
+  document.querySelector("#visibilitySource").textContent = "Nur GeoAdmin-Live-Daten werden für diese Heatmap verwendet.";
+  document.querySelector("#visibilityTable").innerHTML = "";
   renderRoofCalculation(null);
   setApiStatus("Demo-Daten geladen. API-Abfrage nutzt den aktuellen Kartenausschnitt.");
   render();
@@ -507,7 +736,7 @@ function renderMap(rows, roofs) {
     map.fitBounds(bounds.pad(0.18));
   }
 
-  apiLayer.bringToFront();
+  bringGroupToFront(apiLayer);
   window.requestAnimationFrame(() => map.invalidateSize());
 }
 
@@ -549,6 +778,8 @@ async function initialise() {
       <span><i style="background:#087f8c"></i>Ost / West</span>
       <span><i style="background:#64748b"></i>Nordseite</span>
       <span><i style="background:#087f8c"></i>GeoAdmin PV-Anlage</span>
+      <span><i style="background:#dc2626"></i>Gap-Heatmap / Werbe-Hotspot</span>
+      <span><i style="background:#2563eb"></i>ÖV-Haltestelle</span>
     `;
     return element;
   };

@@ -19,6 +19,8 @@ Die App ist mit Demo-Daten sofort lauffähig. Für die finale Arbeit sollten die
 | Dachpotenzial | Bundesamt für Energie, Sonnendach | `ch.bfe.solarenergie-eignung-daecher` |
 | Bestehende Produktionsanlagen | Bundesamt für Energie / Pronovo | `ch.bfe.elektrizitaetsproduktionsanlagen` |
 | Gemeindegrenzen | swisstopo / BFS | `ch.swisstopo.swissboundaries3d-gemeinde-flaeche.fill` |
+| Hauptverkehrsachsen | swisstopo swissTLM3D | `ch.swisstopo.swisstlm3d-strassen` |
+| ÖV-Haltestellen | Bundesamt für Verkehr BAV | `ch.bav.haltestellen-oev` |
 
 Quellen für Dokumentation und Slides:
 
@@ -26,6 +28,8 @@ Quellen für Dokumentation und Slides:
 - Sonnendach-Layer: https://api3.geo.admin.ch/rest/services/api/MapServer/ch.bfe.solarenergie-eignung-daecher/legend
 - Produktionsanlagen-Layer: https://api3.geo.admin.ch/rest/services/api/MapServer/ch.bfe.elektrizitaetsproduktionsanlagen/legend
 - Gemeindegrenzen-Layer: https://api3.geo.admin.ch/rest/services/api/MapServer/ch.swisstopo.swissboundaries3d-gemeinde-flaeche.fill/legend
+- Strassenachsen-Layer: https://api3.geo.admin.ch/rest/services/api/MapServer/ch.swisstopo.swisstlm3d-strassen/legend
+- ÖV-Haltestellen-Layer: https://api3.geo.admin.ch/rest/services/api/MapServer/ch.bav.haltestellen-oev/legend
 
 ## Methodik
 
@@ -36,6 +40,7 @@ Quellen für Dokumentation und Slides:
 5. Gap-Definition: Dächer mit Eignung `sehr gut` oder `hervorragend` ohne PV-Anlage gelten als Marktlücke.
 6. Aggregation: ungenutztes Potenzial, PV-Durchdringung und Gap-Rate werden pro Gemeinde berechnet.
 7. Scoring: Gemeinden werden nach ungenutztem Potenzial, Gap-Rate und Dichte der Zieldächer priorisiert.
+8. Visibilitäts-Heatmap: GeoAdmin-Dächer mit hoher Eignung und ohne nahe PV-Anlage werden nach ungenutztem kWh-Ertrag gewichtet. Der Score wird mit der Nähe zu swissTLM3D-Strassenachsen und BAV-ÖV-Haltestellen kombiniert, um sichtbare Werbestandorte zu priorisieren.
 
 ## Repository-Struktur
 
@@ -101,6 +106,7 @@ python3 -m unittest discover -s tests
 - Reproduzierbare Demo-Daten für Video und Live-Demo.
 - Offizielle Schweizer Open-Data-Layer sind dokumentiert und im GeoAdmin-Client vorbereitet.
 - Forschungsfrage, Hypothesen und Business Value sind direkt in Methodik und Visualisierung übersetzt.
+- Zusätzliche Visibilitätsanalyse verknüpft Solar-Gap, Hauptverkehrsachsen und ÖV-Haltestellen ausschliesslich mit GeoAdmin-Daten.
 - Tests prüfen die wichtigste Logik: Marktlücken-Erkennung, Aggregation und Ranking.
 
 ## Nächste Ausbaustufe

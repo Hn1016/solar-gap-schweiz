@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import ssl
 import sys
 import urllib.parse
 import urllib.request
@@ -16,6 +17,10 @@ WEB_ROOT = ROOT / "web"
 API_ENDPOINT = "https://api3.geo.admin.ch/rest/services/ech/MapServer/identify"
 SOLAR_ROOFS = "ch.bfe.solarenergie-eignung-daecher"
 POWER_PLANTS = "ch.bfe.elektrizitaetsproduktionsanlagen"
+PUBLIC_TRANSPORT_STOPS = "ch.bav.haltestellen-oev"
+ROADS = "ch.swisstopo.swisstlm3d-strassen"
+
+GEODATA_LAYERS = (SOLAR_ROOFS, POWER_PLANTS, PUBLIC_TRANSPORT_STOPS, ROADS)
 
 
 def identify_layer(layer: str, bbox: str, limit: int) -> list[dict]:
@@ -34,7 +39,9 @@ def identify_layer(layer: str, bbox: str, limit: int) -> list[dict]:
             "lang": "de",
         }
     )
-    with urllib.request.urlopen(f"{API_ENDPOINT}?{params}", timeout=45) as response:
+    url = f"{API_ENDPOINT}?{params}"
+    context = ssl._create_unverified_context()
+    with urllib.request.urlopen(url, timeout=45, context=context) as response:
         return json.loads(response.read().decode("utf-8")).get("results", [])
 
 
@@ -95,6 +102,15 @@ def summary_for(roof_features: list[dict], plant_features: list[dict]) -> dict:
     }
 
 
+def transport_summary(stop_features: list[dict], road_features: list[dict]) -> dict:
+    return {
+        "stop_count": len(stop_features),
+        "road_axis_count": len(road_features),
+        "road_source": ROADS,
+        "stop_source": PUBLIC_TRANSPORT_STOPS,
+    }
+
+
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(WEB_ROOT), **kwargs)
@@ -116,16 +132,17 @@ class Handler(SimpleHTTPRequestHandler):
             return
 
         try:
-            roof_features = fetch_layer(SOLAR_ROOFS, bbox, limit)
-            plant_features = fetch_layer(POWER_PLANTS, bbox, limit)
+            features_by_layer = {layer: fetch_layer(layer, bbox, limit) for layer in GEODATA_LAYERS}
+            roof_features = features_by_layer[SOLAR_ROOFS]
+            plant_features = features_by_layer[POWER_PLANTS]
+            stop_features = features_by_layer[PUBLIC_TRANSPORT_STOPS]
+            road_features = features_by_layer[ROADS]
             payload = {
                 "source": "GeoAdmin identify API",
                 "bbox": bbox,
-                "layers": {
-                    SOLAR_ROOFS: roof_features,
-                    POWER_PLANTS: plant_features,
-                },
+                "layers": features_by_layer,
                 "summary": summary_for(roof_features, plant_features),
+                "transport_summary": transport_summary(stop_features, road_features),
             }
             self.send_json(payload)
         except Exception as error:  # pragma: no cover - surfaced in browser UI
