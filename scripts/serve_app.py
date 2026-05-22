@@ -14,6 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB_ROOT = ROOT / "web"
+WEB_DIST = WEB_ROOT / "dist"
 API_ENDPOINT = "https://api3.geo.admin.ch/rest/services/ech/MapServer/identify"
 SOLAR_ROOFS = "ch.bfe.solarenergie-eignung-daecher"
 POWER_PLANTS = "ch.bfe.elektrizitaetsproduktionsanlagen"
@@ -113,7 +114,8 @@ def transport_summary(stop_features: list[dict], road_features: list[dict]) -> d
 
 class Handler(SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
-        super().__init__(*args, directory=str(WEB_ROOT), **kwargs)
+        serve_root = WEB_DIST if WEB_DIST.exists() else WEB_ROOT
+        super().__init__(*args, directory=str(serve_root), **kwargs)
 
     def end_headers(self) -> None:
         self.send_header("Cache-Control", "no-store")

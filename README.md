@@ -62,7 +62,18 @@ Quellen für Dokumentation und Slides:
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+cd web
+npm install
 ```
+
+## Frontend entwickeln
+
+```bash
+cd web
+npm run dev
+```
+
+Die Vite-Entwicklungsansicht läuft standardmässig unter http://127.0.0.1:5173/ und proxy't Live-API-Aufrufe an den lokalen Python-Server.
 
 ## Demo-Daten bauen
 
@@ -78,7 +89,7 @@ Die Web-App fragt GeoAdmin über einen lokalen Proxy ab. Dadurch bleiben Browser
 python3 scripts/serve_app.py --host 127.0.0.1 --port 8000
 ```
 
-Danach läuft die App unter:
+Nach einem Build von `web/` läuft die App unter:
 
 ```text
 http://127.0.0.1:8000/
