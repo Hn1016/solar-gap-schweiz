@@ -543,20 +543,11 @@ function filteredRoofs(municipalityIds) {
 
 function setKpis(rows) {
   const top = rows[0];
-  const totals = rows.reduce(
-    (acc, row) => {
-      acc.unused += Number(row.unused_potential_kwh || 0);
-      acc.high += Number(row.high_potential_kwh || 0);
-      acc.roofs += Number(row.gap_roofs || 0);
-      return acc;
-    },
-    { unused: 0, high: 0, roofs: 0 },
-  );
 
   document.querySelector("#topMunicipality").textContent = top ? top.name : "-";
-  document.querySelector("#unusedPotential").textContent = formatMwh(totals.unused / 1000);
-  document.querySelector("#gapRate").textContent = totals.high ? formatPct((totals.unused / totals.high) * 100) : "-";
-  document.querySelector("#targetRoofs").textContent = totals.roofs.toLocaleString("de-CH");
+  document.querySelector("#unusedPotential").textContent = top ? formatMwh(top.unused_potential_mwh) : "-";
+  document.querySelector("#gapRate").textContent = top ? formatPct(top.gap_rate_pct) : "-";
+  document.querySelector("#targetRoofs").textContent = top ? Number(top.gap_roofs).toLocaleString("de-CH") : "-";
 }
 
 function renderRanking(rows) {

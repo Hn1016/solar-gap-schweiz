@@ -10,3 +10,5 @@ venv/
 data/raw/
 data/processed/
 *.log
+web/node_modules/
+web/dist/

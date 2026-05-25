@@ -20,6 +20,19 @@ export function formatNumber(value, digits = 1) {
   return Number(value || 0).toLocaleString('de-CH', { maximumFractionDigits: digits });
 }
 
+export function wgs84ToLv95(lat, lon) {
+  const phi = (lat * 3600 - 169028.66) / 10000;
+  const lam = (lon * 3600 - 26782.5) / 10000;
+  const E = 2600072.37 + 211455.93 * lam - 10938.51 * lam * phi - 0.36 * lam * phi * phi - 44.54 * lam * lam * lam;
+  const N = 1200147.07 + 308807.95 * phi + 3745.25 * lam * lam + 76.63 * phi * phi - 194.56 * lam * lam * phi + 119.79 * phi * phi * phi;
+  return { E: Math.round(E), N: Math.round(N) };
+}
+
+export function formatLv95(lat, lon) {
+  const { E, N } = wgs84ToLv95(lat, lon);
+  return `E ${E.toLocaleString('de-CH')} / N ${N.toLocaleString('de-CH')}`;
+}
+
 export function scoreColor(score) {
   if (score >= 75) return '#c2410c';
   if (score >= 55) return '#f0b429';
@@ -161,8 +174,8 @@ export function apiRoofFromFeature(feature) {
     lat,
     lon,
     area_m2: area,
-    usable_area_m2: area,
-    specific_yield_kwh_m2: area ? potentialKwh / area : 0,
+    usable_area_m2: Math.round(area * 0.72 * 10) / 10,
+    specific_yield_kwh_m2: area ? potentialKwh / (area * 0.72) : 0,
     potential_kwh: potentialKwh,
     potential_mwh: potentialKwh / 1000,
     suitability,

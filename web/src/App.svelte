@@ -6,6 +6,7 @@
     apiRoofFromFeature,
     aspectColor,
     featureToGeoJson,
+    formatLv95,
     formatMwh,
     formatNumber,
     formatPct,
@@ -46,6 +47,7 @@
   let searchQuery = '';
   let searchLoading = false;
   let searchError = '';
+  let liveLocationName = '';
 
   const municipalityLayer = L.layerGroup();
   const roofLayer = L.layerGroup();
@@ -81,16 +83,7 @@
     return data.roofs.filter((roof) => allowed.has(roof.municipality_id));
   }
 
-  function getLiveLayers() {
-    return {
-      roofs: livePayload?.layers?.[LAYER_SOLAR_ROOFS] || [],
-      plants: livePayload?.layers?.[LAYER_POWER_PLANTS] || [],
-      stops: livePayload?.layers?.[LAYER_PUBLIC_TRANSPORT_STOPS] || [],
-      roads: livePayload?.layers?.[LAYER_ROADS] || [],
-    };
-  }
-
-  function boundsToExtent(bounds) {
+function boundsToExtent(bounds) {
     return [bounds.getWest(), bounds.getSouth(), bounds.getEast(), bounds.getNorth()].join(',');
   }
 
@@ -150,7 +143,7 @@
         fillOpacity: 0.14,
       })
         .bindPopup(
-          `<strong>${row.name}</strong><br>Score: ${formatNumber(row.market_score)}<br>Gap: ${formatMwh(row.unused_potential_mwh)}<br>Koordinate: ${formatNumber(row.center_lat, 4)}, ${formatNumber(row.center_lon, 4)}`,
+          `<strong>${row.name}</strong><br>Score: ${formatNumber(row.market_score)}<br>Gap: ${formatMwh(row.unused_potential_mwh)}<br>Koordinate: ${formatLv95(row.center_lat, row.center_lon)}`,
         )
         .addTo(municipalityLayer);
 
@@ -175,7 +168,7 @@
       })
         .on('click', () => selectRoof(roof))
         .bindPopup(
-          `<strong>${roof.address_label}</strong><br>Eignung: ${roof.suitability}<br>Sonnenseite: ${roof.aspect_label}<br>Koordinate: ${formatNumber(roof.lat, 5)}, ${formatNumber(roof.lon, 5)}<br>Potenzial: ${formatMwh(roof.potential_mwh)}<br><a href="${googleStreetViewUrl(roof)}" target="_blank" rel="noopener">Street View öffnen</a>`,
+          `<strong>${roof.address_label}</strong><br>Eignung: ${roof.suitability}<br>Sonnenseite: ${roof.aspect_label}<br>Koordinate: ${formatLv95(roof.lat, roof.lon)}<br>Potenzial: ${formatMwh(roof.potential_mwh)}<br><a href="${googleStreetViewUrl(roof)}" target="_blank" rel="noopener">Street View öffnen</a>`,
         )
         .addTo(roofLayer);
 
@@ -208,15 +201,11 @@
     requestAnimationFrame(() => map.invalidateSize());
   }
 
-  function renderLiveMap(payload) {
-    if (!map || !payload) return;
+  function renderLiveMap(ui) {
+    if (!map || !ui) return;
     clearLiveLayers();
 
-    const { roofs, plants, stops, roads } = getLiveLayers();
-    const roofFeatures = roofs.map(featureToGeoJson).filter(Boolean);
-    const plantFeatures = plants.map(featureToGeoJson).filter(Boolean);
-    const stopFeatures = stops.map(featureToGeoJson).filter(Boolean);
-    const roadFeatures = roads.map(featureToGeoJson).filter(Boolean);
+    const { roofFeatures, plantFeatures, stopFeatures, roadFeatures, candidates } = ui;
 
     L.geoJSON(roofFeatures, {
       style: (feature) => {
@@ -238,9 +227,10 @@
         }),
       onEachFeature: (feature, layer) => {
         const roof = apiRoofFromFeature(feature);
-        layer.on('click', () => selectRoof(roof));
+        const labelledRoof = liveLocationName ? { ...roof, address_label: liveLocationName } : roof;
+        layer.on('click', () => selectRoof(labelledRoof));
         layer.bindPopup(
-          `<strong>${roof.address_label}</strong><br>Eignung: ${roof.suitability}<br>Sonnenseite: ${roof.aspect_label}<br>Dachfläche: ${formatNumber(roof.area_m2)} m²<br>Stromertrag: ${formatNumber(roof.potential_kwh, 0)} kWh/Jahr`,
+          `<strong>${liveLocationName || roof.address_label}</strong><br>Eignung: ${roof.suitability}<br>Sonnenseite: ${roof.aspect_label}<br>Dachfläche: ${formatNumber(roof.area_m2)} m²<br>Stromertrag: ${formatNumber(roof.potential_kwh, 0)} kWh/Jahr`,
         );
       },
     }).addTo(apiLayer);
@@ -286,7 +276,6 @@
       },
     }).addTo(transportLayer);
 
-    const candidates = visibilityCandidates(roofFeatures, plantFeatures, stopFeatures, roadFeatures);
     const maxScore = Math.max(1, ...candidates.map((candidate) => candidate.score));
 
     candidates.slice(0, 140).forEach((candidate) => {
@@ -314,18 +303,14 @@
         .addTo(hotspotLayer);
     });
 
-    const totalGap = candidates.reduce((sum, candidate) => sum + candidate.roof.potential_kwh, 0);
-    livePayload = {
-      ...payload,
-      roofFeatures,
-      plantFeatures,
-      stopFeatures,
-      roadFeatures,
-      candidates,
-      totalGap,
-      summary: payload.summary || summaryFor(roofFeatures, plantFeatures),
-      transport_summary: payload.transport_summary || transportSummary(stopFeatures, roadFeatures),
-    };
+    const bestLiveRoof = candidates.length > 0
+      ? candidates[0].roof
+      : roofFeatures.map((f) => apiRoofFromFeature(f)).filter((r) => r.potential_kwh > 0).sort((a, b) => b.potential_kwh - a.potential_kwh)[0] || null;
+    if (bestLiveRoof) {
+      selectedRoof = liveLocationName
+        ? { ...bestLiveRoof, address_label: liveLocationName }
+        : bestLiveRoof;
+    }
 
     if (candidates.length > 0) {
       setApiStatus(
@@ -443,11 +428,21 @@
       liveUi = null;
       return;
     }
+    const roofFeatures = (livePayload.layers?.[LAYER_SOLAR_ROOFS] || []).map(featureToGeoJson).filter(Boolean);
+    const plantFeatures = (livePayload.layers?.[LAYER_POWER_PLANTS] || []).map(featureToGeoJson).filter(Boolean);
+    const stopFeatures = (livePayload.layers?.[LAYER_PUBLIC_TRANSPORT_STOPS] || []).map(featureToGeoJson).filter(Boolean);
+    const roadFeatures = (livePayload.layers?.[LAYER_ROADS] || []).map(featureToGeoJson).filter(Boolean);
+    const candidates = visibilityCandidates(roofFeatures, plantFeatures, stopFeatures, roadFeatures);
+    const totalGap = candidates.reduce((sum, c) => sum + c.roof.potential_kwh, 0);
     liveUi = {
-      candidates: livePayload.candidates || [],
-      summary: livePayload.summary || summaryFor(livePayload.roofFeatures || [], livePayload.plantFeatures || []),
-      transport_summary:
-        livePayload.transport_summary || transportSummary(livePayload.stopFeatures || [], livePayload.roadFeatures || []),
+      roofFeatures,
+      plantFeatures,
+      stopFeatures,
+      roadFeatures,
+      candidates,
+      totalGap,
+      summary: livePayload.summary || summaryFor(roofFeatures, plantFeatures),
+      transport_summary: livePayload.transport_summary || transportSummary(stopFeatures, roadFeatures),
     };
   }
 
@@ -464,6 +459,7 @@
     searchError = '';
     try {
       const result = await geocodeAddress(searchQuery);
+      liveLocationName = result.name.split(',')[0].trim();
       if (map) {
         map.setView([result.lat, result.lon], 16);
         liveMode = true;
@@ -551,8 +547,8 @@
     liveUi = null;
   }
 
-  $: if (mapReady && livePayload) {
-    renderLiveMap(livePayload);
+  $: if (mapReady && liveUi) {
+    renderLiveMap(liveUi);
   }
 </script>
 
@@ -638,26 +634,16 @@
     <button type="button" on:click={resetDemoData}>Demo-Daten anzeigen</button>
   </section>
 
-  <section class="kpi-grid" aria-label="Kennzahlen">
-    <article>
-      <span>Top-Gemeinde</span>
-      <strong>{ui?.top?.name || '-'}</strong>
-    </article>
-    <article>
-      <span>Ungenutztes Potenzial</span>
-      <strong>{ui ? formatMwh(ui.totals.unused / 1000) : '-'}</strong>
-    </article>
-    <article>
-      <span>PV-Lücke</span>
-      <strong>{ui && ui.totals.high ? formatPct((ui.totals.unused / ui.totals.high) * 100) : '-'}</strong>
-    </article>
-    <article>
-      <span>Target-Dächer</span>
-      <strong>{ui ? formatNumber(ui.totals.roofs, 0) : '-'}</strong>
-    </article>
-  </section>
-
   <section class="workspace">
+    <div class="map-panel">
+      <div id="map"></div>
+      <div class="map-links">
+        <a href="https://map.geo.admin.ch/?lang=de&topic=energie&bgLayer=ch.swisstopo.swissimage&layers=ch.bfe.solarenergie-eignung-daecher" target="_blank" rel="noopener">Vollbild auf map.geo.admin.ch</a>
+        <span>|</span>
+        <a href="https://map.geo.admin.ch/?lang=de&topic=energie&layers=ch.bfe.solarenergie-eignung-daecher" target="_blank" rel="noopener">Problem melden</a>
+      </div>
+    </div>
+
     <aside class="sonnen-panel">
       <h2>{selectedRoof?.address_label || 'Dach auswählen'}</h2>
       <div class="suitability-badge" style={`background:${suitabilityColor(selectedRoof?.suitability || '')}`}>Eignung: {selectedRoof?.suitability || '-'}</div>
@@ -683,7 +669,7 @@
         {#if selectedRoof}
           <strong>{selectedRoof.address_label}</strong>
           <dl>
-            <div><dt>Koordinate</dt><dd>{formatNumber(selectedRoof.lat, 5)}, {formatNumber(selectedRoof.lon, 5)}</dd></div>
+            <div><dt>Koordinate (LV95)</dt><dd>{formatLv95(selectedRoof.lat, selectedRoof.lon)}</dd></div>
             <div><dt>Dachfläche</dt><dd>{formatNumber(selectedRoof.area_m2)} m²</dd></div>
             <div><dt>Nutzbare Fläche</dt><dd>{formatNumber(selectedRoof.usable_area_m2)} m²</dd></div>
             <div><dt>Sonnenseite</dt><dd>{selectedRoof.aspect_label}</dd></div>
@@ -698,15 +684,25 @@
         {/if}
       </div>
     </aside>
+  </section>
 
-    <div class="map-panel">
-      <div id="map"></div>
-      <div class="map-links">
-        <a href="https://map.geo.admin.ch/?lang=de&topic=energie&bgLayer=ch.swisstopo.swissimage&layers=ch.bfe.solarenergie-eignung-daecher" target="_blank" rel="noopener">Vollbild auf map.geo.admin.ch</a>
-        <span>|</span>
-        <a href="https://map.geo.admin.ch/?lang=de&topic=energie&layers=ch.bfe.solarenergie-eignung-daecher" target="_blank" rel="noopener">Problem melden</a>
-      </div>
-    </div>
+  <section class="kpi-grid" aria-label="Kennzahlen">
+    <article>
+      <span>Top-Gemeinde</span>
+      <strong>{ui?.top?.name || '-'}</strong>
+    </article>
+    <article>
+      <span>Ungenutztes Potenzial</span>
+      <strong>{ui?.top ? formatMwh(ui.top.unused_potential_mwh) : '-'}</strong>
+    </article>
+    <article>
+      <span>PV-Lücke</span>
+      <strong>{ui?.top ? formatPct(ui.top.gap_rate_pct) : '-'}</strong>
+    </article>
+    <article>
+      <span>Target-Dächer</span>
+      <strong>{ui?.top ? formatNumber(ui.top.gap_roofs, 0) : '-'}</strong>
+    </article>
   </section>
 
   <section class="market-section">
@@ -805,7 +801,7 @@
       </div>
       <p class="source-note">
         {#if liveUi}
-          Daten: {LAYER_SOLAR_ROOFS}, {LAYER_POWER_PLANTS}, {LAYER_ROADS}, {LAYER_PUBLIC_TRANSPORT_STOPS}. Gesamt-Gap im Ausschnitt: {formatNumber(livePayload.totalGap || 0, 0)} kWh/Jahr.
+          Daten: {LAYER_SOLAR_ROOFS}, {LAYER_POWER_PLANTS}, {LAYER_ROADS}, {LAYER_PUBLIC_TRANSPORT_STOPS}. Gesamt-Gap im Ausschnitt: {formatNumber(liveUi.totalGap || 0, 0)} kWh/Jahr.
         {:else}
           Nur GeoAdmin-Live-Daten werden für diese Heatmap verwendet.
         {/if}
@@ -839,7 +835,7 @@
             <p class="billboard-placement">{hotspot.placement}</p>
             <div class="billboard-links">
               <a href={googleMapsUrl(hotspot.roof.lat, hotspot.roof.lon)} target="_blank" rel="noopener" title="In Google Maps anschauen">
-                📍 {formatNumber(hotspot.roof.lat, 5)}, {formatNumber(hotspot.roof.lon, 5)}
+                📍 {formatLv95(hotspot.roof.lat, hotspot.roof.lon)}
               </a>
               <button type="button" on:click={() => selectRoof(hotspot.roof)}>Karte zoomen</button>
             </div>
