@@ -31,7 +31,7 @@
   let livePayload = null;
   let ui = null;
   let liveUi = null;
-  let apiStatus = 'Demo-Daten geladen. Live-API nutzt den aktuellen Kartenausschnitt.';
+  let apiStatus = 'Schweiz-Übersicht geladen. Adresse suchen für Standort-Detailanalyse.';
   let loadingLive = false;
   let map;
   let mapReady = false;
@@ -450,7 +450,7 @@ function boundsToExtent(bounds) {
     liveMode = false;
     livePayload = null;
     clearLiveLayers();
-    setApiStatus('Live-Daten deaktiviert. Demo-Daten sind aktiv.');
+    setApiStatus('Standort-Ansicht deaktiviert. Schweiz-Übersicht aktiv.');
   }
 
   async function searchAddress() {
@@ -631,7 +631,7 @@ function boundsToExtent(bounds) {
       <span class:error={apiStatus.toLowerCase().includes('nicht')}>{apiStatus}</span>
     </div>
     <button type="button" on:click={() => refreshLiveData(true)}>Live-Daten neu laden</button>
-    <button type="button" on:click={resetDemoData}>Demo-Daten anzeigen</button>
+    <button type="button" on:click={resetDemoData}>Schweiz-Übersicht</button>
   </section>
 
   <section class="workspace">

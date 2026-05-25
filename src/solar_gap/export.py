@@ -23,9 +23,9 @@ def build_web_payload(municipalities: pd.DataFrame, roofs: pd.DataFrame) -> dict
     return {
         "meta": {
             "title": "SolarGap Schweiz",
-            "region": "Kanton Thurgau Demo-Ausschnitt",
+            "region": "Schweiz",
             "research_question": "Wo ist das Delta zwischen theoretisch möglichem und aktuell realisiertem Solarausbau auf Gemeindeebene am grössten?",
-            "data_note": "Demo-Daten für UI und Methodik. Die Pipeline ist für GeoAdmin-Daten vorbereitet.",
+            "data_note": "Analyse auf Basis von GeoAdmin-Daten (Sonnendach & PV-Anlagen).",
         },
         "municipalities": _records(summary),
         "ranked": _records(ranked),
